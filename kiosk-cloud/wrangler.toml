@@ -1,0 +1,8 @@
+name = "omni-kiosk-control"
+compatibility_date = "2026-11-01"
+pages_build_output_dir = "public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "omni-kiosk"
+database_id = "797101e1-c36e-4246-a6d0-647d536c9059"

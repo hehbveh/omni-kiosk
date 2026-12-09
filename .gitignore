@@ -1,0 +1,26 @@
+# ---- secrets: never commit ----
+*.keystore
+*.jks
+signing.local
+.secrets
+.env
+.env.*
+*.p12
+*.mobileprovision
+
+# ---- device backups (firmware images, device-specific) ----
+backup/
+
+# ---- third-party tools built locally (see README) ----
+tools/
+
+# ---- build output ----
+kiosk-app/build/
+KioskControl-iOS/build/
+kiosk-cloud/public/apk/*.apk
+**/xcuserdata/
+*.xcuserstate
+DerivedData/
+node_modules/
+.wrangler/
+.DS_Store

@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Kiosk Control</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #fff; --ink: #16202b; --muted: #637083; --line: #e2e6ec;
+    --accent: #1f5fbf; --ok: #1a8f4c; --warn: #c27c00; --bad: #c62828; --chip: #eef1f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0e141b; --card: #16202b; --ink: #e8edf3; --muted: #8b98a8; --line: #253242;
+            --accent: #5b9bff; --ok: #3ccf7f; --warn: #f0a82c; --bad: #ff6b6b; --chip: #1d2936; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+           padding: 16px; max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0; }
+  main { max-width: 1100px; margin: 0 auto; padding: 0 16px 40px; display: grid; gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+  .name { font-size: 17px; font-weight: 650; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .muted { color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+  .stat { background: var(--chip); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+  .stat b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
+  button, input { font: inherit; }
+  button { border: 1px solid var(--line); background: var(--chip); color: var(--ink); border-radius: 9px;
+           padding: 7px 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); }
+  input { border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 9px;
+          padding: 7px 10px; min-width: 0; flex: 1; }
+  label.small { font-size: 12px; color: var(--muted); display: block; margin: 12px 0 4px; }
+  .shot { width: 100%; border-radius: 10px; border: 1px solid var(--line); background: var(--chip);
+          aspect-ratio: 16 / 10; object-fit: contain; display: block; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 5px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+  .state-done { color: var(--ok); } .state-failed { color: var(--bad); } .state-queued, .state-sent { color: var(--warn); }
+  .login { max-width: 380px; margin: 12vh auto; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
+           padding: 8px 14px; border-radius: 9px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="login" class="card login" hidden>
+  <h1>Kiosk Control</h1>
+  <p class="muted">Enter the admin password. This browser remembers it until you sign out.</p>
+  <p id="loginError" style="color:var(--bad)" hidden></p>
+  <form id="loginForm" class="row">
+    <input id="tokenInput" type="password" autocomplete="current-password" placeholder="Password" required>
+    <button class="primary">Sign in</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <h1>Kiosk Control</h1>
+    <div class="row"><span id="updated" class="muted"></span><button id="logout">Sign out</button></div>
+  </header>
+  <main id="devices"></main>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+let token = "";
+try { token = localStorage.getItem("kioskAdminToken") || ""; } catch {}
+let latestApk = null;
+const shotUrls = {};
+const shotStamp = {};
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), authorization: "Bearer " + token, "content-type": "application/json" } });
+  if (res.status === 401 || res.status === 429) {
+    const msg = res.status === 429 ? (await res.json()).error : "Wrong password.";
+    signOut(); $("#loginError").textContent = msg; $("#loginError").hidden = false;
+    throw new Error("unauthorized");
+  }
+  return res;
+}
+
+function signOut() {
+  clearInterval(window._poll); window._poll = null;
+  token = ""; try { localStorage.removeItem("kioskAdminToken"); } catch {}
+  $("#app").hidden = true; $("#login").hidden = false;
+}
+
+$("#loginForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  token = $("#tokenInput").value.trim();
+  try { localStorage.setItem("kioskAdminToken", token); } catch {}
+  start();
+});
+$("#logout").addEventListener("click", signOut);
+
+function ago(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return s + "s ago";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
+  if (s < 86400) return Math.round(s / 3600) + "h ago";
+  return Math.round(s / 86400) + "d ago";
+}
+function dur(ms) {
+  const m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
+}
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function send(deviceId, type, payload = {}) {
+  const res = await api("/api/admin/command", { method: "POST", body: JSON.stringify({ device_id: deviceId, type, payload }) });
+  const data = await res.json();
+  if (!res.ok) return toast("Error: " + (data.error || res.status));
+  toast(`Sent "${type}". The tablet picks it up within ~15s.`);
+  refresh();
+}
+
+function render(data) {
+  const wrap = $("#devices");
+  $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
+  if (!data.devices.length) {
+    wrap.innerHTML = `<div class="card muted">No tablets have checked in yet.</div>`;
+    return;
+  }
+  // keep inputs the user is typing in: only rebuild cards that don't have focus
+  for (const d of data.devices) {
+    const s = d.status || {};
+    const age = data.now - d.last_seen;
+    const online = age < 45000;
+    const battColor = s.battery == null ? "var(--muted)" : s.battery <= 15 && !s.plugged ? "var(--bad)" : s.battery <= 30 && !s.plugged ? "var(--warn)" : "var(--ok)";
+    const stats = [
+      ["Battery", s.battery == null ? "?" : `<span style="color:${battColor}">${s.battery}%</span>${s.plugged ? " ⚡" : ""}`, s.temp_c != null ? `${s.temp_c}°C` : ""],
+      ["Network", s.online ? "Online" : "No internet", s.wifi_rssi != null ? `${s.wifi_rssi} dBm · ${esc(s.ip || "")}` : esc(s.ip || "")],
+      ["Memory free", s.mem_free_mb != null ? `${s.mem_free_mb} MB` : "?", s.mem_total_mb ? `of ${s.mem_total_mb} MB` : ""],
+      ["Uptime", s.uptime_ms ? dur(s.uptime_ms) : "?", s.locked ? "Kiosk locked" : "<span style='color:var(--warn)'>Not locked</span>"],
+      ["App", esc(s.app_version || "?"), `Android ${esc(s.android || "?")}`],
+      ["Brightness", s.brightness != null ? s.brightness : "?", "of 255"],
+    ].map(([k, v, sub]) => `<div class="stat"><span>${k}</span><b>${v}</b><span>${sub}</span></div>`).join("");
+
+    const cmds = d.commands.map((c) => `<tr><td>${esc(c.type)}${c.payload && Object.keys(c.payload).length ? ` <span class="muted">${esc(JSON.stringify(c.payload))}</span>` : ""}</td>
+      <td class="state-${c.state}">${c.state}</td><td class="muted">${esc(c.result || "")}</td><td class="muted">${ago(data.now - c.created_at)}</td></tr>`).join("");
+
+    let card = document.getElementById("dev-" + d.id);
+    const status = `<span class="dot" style="background:${online ? "var(--ok)" : "var(--bad)"}"></span>${online ? "Online" : "Offline"} · last seen ${ago(age)}`;
+    if (card && card.contains(document.activeElement)) {
+      $(".status", card).innerHTML = status; $(".grid", card).innerHTML = stats; $("tbody", card).innerHTML = cmds;
+    } else {
+      if (!card) { card = document.createElement("section"); card.className = "card"; card.id = "dev-" + d.id; wrap.appendChild(card); }
+      card.innerHTML = `
+        <div class="top"><div><div class="name">${esc(d.name)}</div><div class="muted status">${status}</div></div>
+          <div class="muted" style="font-size:12px">Showing: ${esc(s.url || "?")}</div></div>
+        <div class="grid">${stats}</div>
+        <div class="cols">
+          <div>
+            <div class="row">
+              <button data-c="reload">Reload page</button>
+              <button data-c="clear_cache">Clear cache + reload</button>
+              <button data-c="screenshot">Take screenshot</button>
+              <button data-c="ping">Ping</button>
+              <button data-c="reboot" class="danger">Reboot</button>
+            </div>
+            <label class="small">Brightness (1–255)</label>
+            <form class="row" data-f="brightness"><input name="level" type="number" min="1" max="255" value="${s.brightness ?? 180}"><button>Set</button></form>
+            <label class="small">Kiosk URL</label>
+            <form class="row" data-f="set_url"><input name="url" type="url" value="${esc(s.start_url || "")}" required><button>Change</button></form>
+            <label class="small">Add / change Wi-Fi (WPA2)</label>
+            <form class="row" data-f="wifi"><input name="ssid" placeholder="Network name" required><input name="password" type="password" placeholder="Password" autocomplete="new-password"><button>Connect</button></form>
+            <label class="small">App update</label>
+            <div class="row"><span class="muted">Installed ${esc(s.app_version || "?")} (${s.app_version_code ?? "?"}) · Latest on server ${latestApk ? `${esc(latestApk.version_name)} (${latestApk.version_code})` : "none"}</span>
+              <button data-c="update" ${latestApk ? "" : "disabled"}>Install latest</button></div>
+          </div>
+          <div>
+            <img class="shot" alt="Latest screenshot">
+            <div class="muted shot-age" style="font-size:12px;margin-top:4px"></div>
+          </div>
+        </div>
+        <label class="small">Recent commands</label>
+        <table><tbody>${cmds}</tbody></table>`;
+      card.querySelectorAll("button[data-c]").forEach((b) => b.addEventListener("click", () => {
+        const c = b.dataset.c;
+        if (c === "reboot" && !confirm(`Reboot ${d.name}? It is back in about a minute.`)) return;
+        if (c === "update") return send(d.id, "update", { url: location.origin + "/apk/" + latestApk.file });
+        send(d.id, c);
+      }));
+      card.querySelectorAll("form[data-f]").forEach((f) => f.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const p = Object.fromEntries(new FormData(f));
+        if (f.dataset.f === "wifi") f.reset();
+        send(d.id, f.dataset.f, p);
+      }));
+      shotStamp[d.id] = null; // force the image to be re-attached to the new card
+    }
+    loadShot(card, d, data.now);
+  }
+}
+
+async function loadShot(card, d, now) {
+  const img = $(".shot", card), label = $(".shot-age", card);
+  if (!d.screenshot_at) { label.textContent = "No screenshot yet. Press “Take screenshot”."; return; }
+  label.textContent = "Taken " + ago(now - d.screenshot_at);
+  if (shotStamp[d.id] === d.screenshot_at && img.src) return;
+  shotStamp[d.id] = d.screenshot_at;
+  const res = await api("/api/admin/screenshot?id=" + encodeURIComponent(d.id));
+  if (!res.ok) return;
+  if (shotUrls[d.id]) URL.revokeObjectURL(shotUrls[d.id]);
+  shotUrls[d.id] = URL.createObjectURL(await res.blob());
+  img.src = shotUrls[d.id];
+}
+
+async function refresh() {
+  if (!token) return;
+  try {
+    const res = await api("/api/admin/devices");
+    if (!res.ok) return;
+    render(await res.json());
+  } catch (e) { /* offline or signed out */ }
+}
+
+async function start() {
+  if (!token) return signOut();
+  $("#login").hidden = true; $("#app").hidden = false; $("#loginError").hidden = true;
+  try { const r = await fetch("/apk/latest.json", { cache: "no-store" }); if (r.ok) latestApk = await r.json(); } catch {}
+  refresh();
+  clearInterval(window._poll); window._poll = setInterval(refresh, 5000);
+}
+start();
+</script>
+</body>
+</html>
