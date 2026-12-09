@@ -242,7 +242,7 @@ struct DeviceDetailView: View {
                 Spacer()
                 Button(newer ? "Install" : "Reinstall") {
                     guard let latest else { return }
-                    let url = model.server + "/apk/" + latest.file
+                    let url = latest.url ?? (model.server + "/apk/" + latest.file)
                     Task { await model.send(.update, to: device, payload: ["url": url]) }
                 }
                 .buttonStyle(.borderedProminent)

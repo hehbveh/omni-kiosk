@@ -182,7 +182,7 @@ function render(data) {
             <label class="small">Add / change Wi-Fi (WPA2)</label>
             <form class="row" data-f="wifi"><input name="ssid" placeholder="Network name" required><input name="password" type="password" placeholder="Password" autocomplete="new-password"><button>Connect</button></form>
             <label class="small">App update</label>
-            <div class="row"><span class="muted">Installed ${esc(s.app_version || "?")} (${s.app_version_code ?? "?"}) · Latest on server ${latestApk ? `${esc(latestApk.version_name)} (${latestApk.version_code})` : "none"}</span>
+            <div class="row"><span class="muted">Installed ${esc(s.app_version || "?")} (${s.app_version_code ?? "?"}) · Latest ${latestApk ? (latestApk.release ? `<a href="${esc(latestApk.release)}" target="_blank" rel="noopener">${esc(latestApk.version_name)} (${latestApk.version_code})</a>` : `${esc(latestApk.version_name)} (${latestApk.version_code})`) : "none"}</span>
               <button data-c="update" ${latestApk ? "" : "disabled"}>Install latest</button></div>
           </div>
           <div>
@@ -195,7 +195,7 @@ function render(data) {
       card.querySelectorAll("button[data-c]").forEach((b) => b.addEventListener("click", () => {
         const c = b.dataset.c;
         if (c === "reboot" && !confirm(`Reboot ${d.name}? It is back in about a minute.`)) return;
-        if (c === "update") return send(d.id, "update", { url: location.origin + "/apk/" + latestApk.file });
+        if (c === "update") return send(d.id, "update", { url: latestApk.url || (location.origin + "/apk/" + latestApk.file) });
         send(d.id, c);
       }));
       card.querySelectorAll("form[data-f]").forEach((f) => f.addEventListener("submit", (e) => {

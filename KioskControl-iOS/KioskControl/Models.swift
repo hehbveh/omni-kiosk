@@ -96,6 +96,9 @@ struct LatestApk: Codable, Hashable {
     var versionCode: Int
     var versionName: String
     var file: String
+    /// GitHub Release download URL (newer servers). Falls back to /apk/<file> on the server.
+    var url: String?
+    var release: String?
 }
 
 /// Commands the server accepts. Keep in sync with kiosk-cloud/lib/util.js.
