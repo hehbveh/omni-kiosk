@@ -24,3 +24,6 @@ DerivedData/
 node_modules/
 .wrangler/
 .DS_Store
+
+# ---- private backup repo (hehbveh/omni-kiosk-private), never in this public repo ----
+private/
